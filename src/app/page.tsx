@@ -2,7 +2,7 @@ import AmbientBackground from "@/components/AmbientBackground";
 import NavContainer from "@/components/NavContainer";
 import { navGroups, navItems } from "@/data/nav.config";
 
-export const dynamic = 'force-dynamic';
+export const runtime = 'edge';
 
 export default function Home() {
   return (

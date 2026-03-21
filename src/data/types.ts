@@ -10,6 +10,7 @@ export interface NavItem {
   group: string;
   description?: string;
   defaultOrder?: number;
+  isDeleted?: boolean;
 }
 
 export interface NavGroup {
@@ -17,4 +18,5 @@ export interface NavGroup {
   title: string;
   description?: string;
   defaultOrder?: number;
+  isDeleted?: boolean;
 }

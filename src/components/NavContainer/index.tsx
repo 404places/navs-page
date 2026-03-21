@@ -80,9 +80,9 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
     const map = new Map<string, NavGroup>();
     defaultGroups.forEach(g => map.set(g.id, g));
     customGroups.forEach(g => map.set(g.id, g));
-    return Array.from(map.values()).sort(
-      (a, b) => (a.defaultOrder ?? 999) - (b.defaultOrder ?? 999)
-    );
+    return Array.from(map.values())
+      .filter(g => !g.isDeleted)
+      .sort((a, b) => (a.defaultOrder ?? 999) - (b.defaultOrder ?? 999));
   })();
 
   // DND Sensors (require 5px movement to start drag, allowing clicks)
@@ -114,16 +114,42 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
 
   useEffect(() => {
     if (mergedGroups.length > 0 && !activeTab) {
-      setActiveTab(mergedGroups[0].id);
+      const savedTab = localStorage.getItem("nav_active_tab");
+      const isValid = savedTab && mergedGroups.some(g => g.id === savedTab);
+      setActiveTab(isValid ? savedTab : mergedGroups[0].id);
     }
   }, [mergedGroups, activeTab]);
 
   useEffect(() => {
+    if (activeTab) {
+      localStorage.setItem("nav_active_tab", activeTab);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     // Init theme
     const saved = localStorage.getItem("nav_theme");
-    const initial = (saved === "dark" || saved === "light") ? saved : "light";
-    setTheme(initial);
-    document.documentElement.setAttribute("data-theme", initial);
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyTheme = (isDark: boolean) => {
+      const t = isDark ? "dark" : "light";
+      setTheme(t);
+      document.documentElement.setAttribute("data-theme", t);
+    };
+
+    if (saved === "dark" || saved === "light") {
+      applyTheme(saved === "dark");
+    } else {
+      applyTheme(mediaQuery.matches);
+    }
+
+    // Listen to system theme changes
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (!localStorage.getItem("nav_theme")) {
+        applyTheme(e.matches);
+      }
+    };
+    mediaQuery.addEventListener("change", handleChange);
 
     setClickCounts(getClickCounts());
     
@@ -145,6 +171,10 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
         saveCustomGroups(remoteGroups);
       }
     });
+
+    return () => {
+      mediaQuery.removeEventListener("change", handleChange);
+    };
   }, []);
 
   const toggleTheme = () => {
@@ -201,8 +231,20 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
 
   const handleDeleteCard = (id: string) => {
     if (window.confirm("确定要删除这个导航项吗？")) {
-      deleteCustomItem(id);
-      setCustomItems(prev => prev.filter(item => item.id !== id));
+      const isDefault = items.some(i => i.id === id);
+      let nextItems = [...customItems];
+      if (isDefault) {
+        const itemToMark = allItemsMap.get(id);
+        if (itemToMark) {
+          const marked = { ...itemToMark, isDeleted: true };
+          const idx = nextItems.findIndex(i => i.id === id);
+          if (idx > -1) nextItems[idx] = marked; else nextItems.push(marked);
+        }
+      } else {
+        nextItems = nextItems.filter(item => item.id !== id);
+      }
+      setCustomItems(nextItems);
+      localStorage.setItem("nav_custom_items", JSON.stringify(nextItems));
       setHasPendingChanges(true);
     }
   };
@@ -224,7 +266,23 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
   };
 
   const handleDeleteGroup = (groupId: string) => {
-    const nextGroups = customGroups.filter(g => g.id !== groupId);
+    const isDefault = defaultGroups.some(g => g.id === groupId);
+    let nextGroups = [...customGroups];
+
+    if (isDefault) {
+       const existingMap = new Map<string, NavGroup>();
+       defaultGroups.forEach(g => existingMap.set(g.id, g));
+       customGroups.forEach(g => existingMap.set(g.id, g));
+       const toMark = existingMap.get(groupId);
+       if (toMark) {
+         const marked = { ...toMark, isDeleted: true };
+         const idx = nextGroups.findIndex(g => g.id === groupId);
+         if (idx > -1) nextGroups[idx] = marked; else nextGroups.push(marked);
+       }
+    } else {
+       nextGroups = nextGroups.filter(g => g.id !== groupId);
+    }
+
     setCustomGroups(nextGroups);
     saveCustomGroups(nextGroups);
     if (activeTab === groupId && mergedGroups.length > 1) {
@@ -267,7 +325,7 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
   const allItemsMap = new Map<string, NavItem>();
   items.forEach(item => allItemsMap.set(item.id, item));
   customItems.forEach(item => allItemsMap.set(item.id, item));
-  const allItems = Array.from(allItemsMap.values());
+  const allItems = Array.from(allItemsMap.values()).filter(i => !i.isDeleted);
 
   const currentTabGroup = mergedGroups.find(g => g.id === activeTab);
   const currentTabItems = currentTabGroup ? allItems.filter(item => item.group === activeTab) : [];

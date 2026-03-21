@@ -23,6 +23,11 @@ export default function NavCard({ item, onClick, onEdit, onDelete }: NavCardProp
     }
   }, [item.url]);
 
+  const getProxiedUrl = (url: string) => {
+    if (!url || url === "none" || url.startsWith("/")) return url;
+    return `/api/proxy?url=${encodeURIComponent(url)}`;
+  };
+
   return (
     <div className="relative group/card h-full transition-all duration-300 hover:-translate-y-1">
       <a
@@ -42,9 +47,11 @@ export default function NavCard({ item, onClick, onEdit, onDelete }: NavCardProp
         <div className="relative w-12 h-12 flex-shrink-0 flex items-center justify-center rounded-xl transition-all duration-300 z-10" style={{ background: `linear-gradient(to bottom right, var(--icon-bg-from), var(--icon-bg-to))` }}>
           <div className="relative z-10 flex items-center justify-center w-full h-full rounded-xl overflow-hidden">
             {item.logo && !imgError && item.logo !== "none" ? (
-              <Image src={item.logo} alt={item.title} width={28} height={28} className="object-contain" onError={() => setImgError(true)} unoptimized />
+              <Image src={getProxiedUrl(item.logo)} alt={item.title} width={28} height={28} className="object-contain" onError={() => setImgError(true)} unoptimized referrerPolicy="no-referrer"
+                crossOrigin="anonymous" />
             ) : item.icon?.type === "url" && !imgError ? (
-              <Image src={item.icon.value} alt={item.title} width={28} height={28} className="object-contain" onError={() => setImgError(true)} unoptimized />
+              <Image src={getProxiedUrl(item.icon.value)} alt={item.title} width={28} height={28} className="object-contain" onError={() => setImgError(true)} unoptimized referrerPolicy="no-referrer"
+                crossOrigin="anonymous" />
             ) : (
               <FallbackIcon title={item.title} brandColor={item.icon?.type === "bg" ? item.icon.value : undefined} />
             )}

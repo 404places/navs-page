@@ -25,6 +25,8 @@ export default function AddCardModal({
   const [logo, setLogo] = useState("");
   const [group, setGroup] = useState(groups[0]?.id || "");
   const [isLoading, setIsLoading] = useState(false);
+  const [isFetchingMeta, setIsFetchingMeta] = useState(false);
+  const [fetchedMeta, setFetchedMeta] = useState<{title: string, icon: string} | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -40,8 +42,33 @@ export default function AddCardModal({
         setGroup(groups[0]?.id || "");
       }
       setIsLoading(false);
+      setIsFetchingMeta(false);
+      setFetchedMeta(null);
     }
   }, [isOpen, initialData, groups]);
+
+  const handleManualFetch = async () => {
+    const finalUrl = url.trim();
+    if (!finalUrl) {
+      alert("请先填入链接");
+      return;
+    }
+    setIsFetchingMeta(true);
+    setFetchedMeta(null);
+    try {
+      const res = await fetch(`/api/meta?url=${encodeURIComponent(finalUrl)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.title || data.icon) {
+          setFetchedMeta({ title: data.title || "", icon: data.icon || "" });
+        }
+      }
+    } catch (err) {
+      console.warn("Manual fetch metadata failed:", err);
+    } finally {
+      setIsFetchingMeta(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -107,9 +134,9 @@ export default function AddCardModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden max-h-[95vh] flex flex-col">
-        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center shrink-0">
-          <h2 className="text-xl font-semibold text-gray-900">
+      <div className="rounded-2xl shadow-xl w-full max-w-md overflow-hidden max-h-[95vh] flex flex-col" style={{ background: 'var(--bg-modal)' }}>
+        <div className="px-6 py-4 border-b flex justify-between items-center shrink-0" style={{ borderColor: 'var(--border-color)' }}>
+          <h2 className="text-xl font-semibold" style={{ color: 'var(--text-heading)' }}>
             {initialData ? "修改链接" : "手动添加链接"}
           </h2>
           <button
@@ -132,40 +159,87 @@ export default function AddCardModal({
         <div className="p-6 overflow-y-auto">
           <form id="card-form" onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label htmlFor="url" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="url" className="block text-sm font-medium mb-1" style={{ color: 'var(--text-primary)' }}>
                 链接 <span className="text-red-500">*</span>
               </label>
-              <input
-                type="url"
-                id="url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                required
-                disabled={isLoading}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:bg-gray-50 disabled:text-gray-500"
-                placeholder="https://github.com"
-              />
-              <p className="text-xs text-gray-500 mt-1">输入链接即可，标题和图标会自动抓取</p>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  id="url"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  required
+                  disabled={isLoading}
+                  className="flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:opacity-50"
+                  style={{ background: 'var(--bg-input)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                  placeholder="https://github.com"
+                />
+                <button
+                  type="button"
+                  onClick={handleManualFetch}
+                  disabled={isFetchingMeta || isLoading}
+                  className="flex-shrink-0 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg text-sm font-medium hover:bg-blue-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-blue-200"
+                  title="自动探测网站的标题和图标"
+                >
+                  {isFetchingMeta ? "获取中..." : "👉 探测"}
+                </button>
+              </div>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-tertiary)' }}>输入链接后点击探测，或直接保存自动抓取</p>
             </div>
 
-            <div>
-              <label htmlFor="title" className="block text-sm font-medium text-gray-700 mb-1">
-                标题 <span className="text-gray-400 font-normal">(可选)</span>
+            <div className="relative">
+              <label htmlFor="title" className="block text-sm font-medium mb-1" style={{ color: 'var(--text-primary)' }}>
+                标题 <span className="font-normal" style={{ color: 'var(--text-tertiary)' }}>(可选)</span>
               </label>
+              
+              {fetchedMeta && (fetchedMeta.title || fetchedMeta.icon) && (
+                <div className="absolute -top-1 right-0 z-10 animate-fade-in-up flex gap-1.5">
+                  {fetchedMeta.title && (
+                    <button 
+                      type="button"
+                      onClick={() => {
+                          setTitle(fetchedMeta.title);
+                          setFetchedMeta(prev => prev ? { ...prev, title: "" } : null);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors shadow-sm"
+                      title="点击仅应用标题"
+                    >
+                      <span className="text-xs font-semibold max-w-[80px] truncate">{fetchedMeta.title}</span>
+                      <span className="text-blue-500 ml-0.5 text-[10px] font-bold shrink-0">应用标题</span>
+                    </button>
+                  )}
+                  {fetchedMeta.icon && (
+                    <button 
+                      type="button"
+                      onClick={() => {
+                          setLogo(fetchedMeta.icon);
+                          setFetchedMeta(prev => prev ? { ...prev, icon: "" } : null);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-100 transition-colors shadow-sm"
+                      title="点击仅应用图标"
+                    >
+                      <img src={`/api/proxy?url=${encodeURIComponent(fetchedMeta.icon)}`} className="w-4 h-4 rounded-sm object-contain bg-white/50" alt="" referrerPolicy="no-referrer" />
+                      <span className="text-indigo-500 ml-0.5 text-[10px] font-bold shrink-0">应用图标</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <input
                 type="text"
                 id="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 disabled={isLoading}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:bg-gray-50 disabled:text-gray-500"
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:opacity-50"
+                style={{ background: 'var(--bg-input)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
                 placeholder="自定义标题"
               />
             </div>
 
             <div>
-              <label htmlFor="logo" className="block text-sm font-medium text-gray-700 mb-1">
-                图标链接 <span className="text-gray-400 font-normal">(可选)</span>
+              <label htmlFor="logo" className="block text-sm font-medium mb-1" style={{ color: 'var(--text-primary)' }}>
+                图标链接 <span className="font-normal" style={{ color: 'var(--text-tertiary)' }}>(可选)</span>
               </label>
               <input
                 type="url"
@@ -173,13 +247,14 @@ export default function AddCardModal({
                 value={logo}
                 onChange={(e) => setLogo(e.target.value)}
                 disabled={isLoading}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:bg-gray-50 disabled:text-gray-500"
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:opacity-50"
+                style={{ background: 'var(--bg-input)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
                 placeholder="强制使用此图片作为图标"
               />
             </div>
 
             <div>
-              <label htmlFor="group" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="group" className="block text-sm font-medium mb-1" style={{ color: 'var(--text-primary)' }}>
                 所属分组 <span className="text-red-500">*</span>
               </label>
               <select
@@ -188,10 +263,11 @@ export default function AddCardModal({
                 onChange={(e) => setGroup(e.target.value)}
                 required
                 disabled={isLoading}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow bg-white disabled:bg-gray-50 disabled:text-gray-500"
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-shadow disabled:opacity-50"
+                style={{ background: 'var(--bg-input)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
               >
                 {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
+                  <option key={g.id} value={g.id} style={{ color: 'var(--text-primary)', background: 'var(--bg-modal)' }}>
                     {g.title}
                   </option>
                 ))}
@@ -200,12 +276,13 @@ export default function AddCardModal({
           </form>
         </div>
 
-        <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end space-x-3 shrink-0">
+        <div className="px-6 py-4 border-t flex justify-end space-x-3 shrink-0" style={{ background: 'var(--bg-empty)', borderColor: 'var(--border-color)' }}>
           <button
             type="button"
             onClick={onClose}
             disabled={isLoading}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-gray-200 disabled:opacity-50"
+            className="px-4 py-2 text-sm font-medium border rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-gray-200 disabled:opacity-50 hover:opacity-80"
+            style={{ background: 'var(--bg-input)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
           >
             取消
           </button>

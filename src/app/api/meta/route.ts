@@ -16,59 +16,89 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const res = await fetch(validUrl, {
-      // Add standard user-agent to prevent simple bot-blocks
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      },
-      signal: AbortSignal.timeout(5000), // 5 seconds timeout
-    });
+    let fetchSuccess = false;
+    let html = "";
 
-    if (!res.ok) {
-      throw new Error(`Failed to fetch status: ${res.status}`);
+    try {
+      const res = await fetch(validUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          'Referer': 'https://www.google.com/',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'cross-site',
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache'
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(5000), // 5 seconds timeout
+      });
+
+      if (res.ok) {
+        html = await res.text();
+        fetchSuccess = true;
+      }
+    } catch (fetchErr) {
+      console.warn(`Initial fetch failed for ${validUrl}, falling back to defaults.`);
     }
 
-    const html = await res.text();
-
-    // Naive regex parsing is usually sufficient for standard metadata
-    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    let title = titleMatch ? titleMatch[1].trim() : "";
-    // Clean up html entities (very basic)
-    title = title.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-
+    let title = "";
     let icon = "";
-    
-    // Check various icon formats
-    const iconRegExps = [
-      /<link[^>]+rel=["'](?:shortcut icon|icon|apple-touch-icon)["'][^>]+href=["'](.*?)["']/i,
-      /<link[^>]+href=["'](.*?)["'][^>]+rel=["'](?:shortcut icon|icon|apple-touch-icon)["']/i
-    ];
 
-    for (const regex of iconRegExps) {
-      const iconMatch = html.match(regex);
-      if (iconMatch && iconMatch[1]) {
-        icon = iconMatch[1];
-        break;
+    if (fetchSuccess && html) {
+      // Naive regex parsing is usually sufficient for standard metadata
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      title = titleMatch ? titleMatch[1].trim() : "";
+      // Clean up html entities (very basic)
+      title = title.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      
+      // Check various icon formats
+      const iconRegExps = [
+        /<link[^>]+rel=["'](?:shortcut icon|icon|apple-touch-icon)["'][^>]+href=["'](.*?)["']/i,
+        /<link[^>]+href=["'](.*?)["'][^>]+rel=["'](?:shortcut icon|icon|apple-touch-icon)["']/i
+      ];
+
+      for (const regex of iconRegExps) {
+        const iconMatch = html.match(regex);
+        if (iconMatch && iconMatch[1]) {
+          icon = iconMatch[1];
+          break;
+        }
+      }
+
+      // Resolve relative icon URLs
+      if (icon && !/^https?:\/\//i.test(icon)) {
+        try {
+          const base = new URL(validUrl);
+          // handle absolute relative vs strictly relative
+          icon = new URL(icon, base.origin).toString();
+        } catch (e) {
+          // Fallback
+          icon = "";
+        }
       }
     }
 
-    // Resolve relative icon URLs
-    if (icon && !/^https?:\/\//i.test(icon)) {
+    // Fallback: If still no icon, use google favicons service
+    if (!icon) {
       try {
         const base = new URL(validUrl);
-        // handle absolute relative vs strictly relative
-        icon = new URL(icon, base.origin).toString();
+        icon = `https://www.google.com/s2/favicons?domain=${base.hostname}&sz=128`;
       } catch (e) {
-        // Fallback
         icon = "";
       }
     }
 
-    // If still no icon, try default favicon.ico
-    if (!icon) {
-      const base = new URL(validUrl);
-      icon = `${base.origin}/favicon.ico`;
+    // Fallback: If no title, use hostname
+    if (!title) {
+      try {
+        const base = new URL(validUrl);
+        title = base.hostname;
+      } catch (e) {
+        title = validUrl;
+      }
     }
 
     return NextResponse.json({

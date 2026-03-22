@@ -177,6 +177,19 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
     };
   }, []);
 
+  // Set up 1 minute debounced auto-sync when changes occur
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (hasPendingChanges && isAdmin) {
+      timer = setTimeout(() => {
+        handleManualSync();
+      }, 60000); // 60 seconds
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [hasPendingChanges, customItems, customGroups, isAdmin, jwtToken]);
+
   const toggleTheme = () => {
     const next = theme === "light" ? "dark" : "light";
     setPrevTheme(theme);
@@ -416,7 +429,7 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
             )}
             <button
               onClick={openAddCardModal}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 hover:shadow-lg hover:shadow-blue-500/30 hover:-translate-y-0.5 rounded-full transition-all duration-300"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)] hover:-translate-y-0.5 rounded-full transition-all duration-300"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>
               添加链接
@@ -511,13 +524,13 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
       </div>
 
       {/* Modals */}
-      <AddCardModal isOpen={isCardModalOpen} onClose={() => setIsCardModalOpen(false)} onAdd={handleAddCard} onUpdate={handleUpdateCard} groups={mergedGroups} initialData={editingItem} />
+      <AddCardModal isOpen={isCardModalOpen} onClose={() => setIsCardModalOpen(false)} onAdd={handleAddCard} onUpdate={handleUpdateCard} groups={mergedGroups} initialData={editingItem} activeGroupId={activeTab} />
       <GroupModal isOpen={isGroupModalOpen} onClose={() => setIsGroupModalOpen(false)} onSave={handleSaveGroup} onDelete={editingGroup ? handleDeleteGroup : undefined} initialData={editingGroup} existingGroupIds={mergedGroups.map(g => g.id)} />
 
       {/* Auth Modal */}
       {showAuthModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-md p-4 animate-fade-in">
-          <div className="backdrop-blur-xl rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.15)] w-full max-w-sm overflow-hidden" style={{ background: 'var(--bg-modal)', border: '1px solid var(--border-card)' }}>
+          <div className="backdrop-blur-xl rounded-3xl shadow-[var(--shadow-card-hover)] w-full max-w-sm overflow-hidden" style={{ background: 'var(--bg-modal)', border: '1px solid var(--border-card)' }}>
             <div className="px-6 py-5 flex justify-between items-center" style={{ borderBottom: '1px solid var(--border-color)' }}>
               <h2 className="text-lg font-bold flex items-center gap-2" style={{ color: 'var(--text-heading)' }}>
                 <svg className="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
@@ -543,7 +556,7 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
               </div>
               <button
                 type="submit" disabled={isAuthenticating}
-                className="w-full flex justify-center items-center py-3 px-4 rounded-xl shadow-[0_4px_14px_0_rgba(37,99,235,0.39)] hover:shadow-[0_6px_20px_rgba(37,99,235,0.23)] hover:-translate-y-0.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-all disabled:opacity-50"
+                className="w-full flex justify-center items-center py-3 px-4 rounded-xl shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)] hover:-translate-y-0.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-all disabled:opacity-50"
               >
                 {isAuthenticating ? (
                   <svg className="animate-spin h-5 w-5 text-white" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" /></svg>

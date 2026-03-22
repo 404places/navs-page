@@ -3,27 +3,28 @@
 /* ========= Theme variables ========= */
 :root,
 html[data-theme="light"] {
-  --bg-primary: #e6edf3;
-  --bg-card: rgba(255, 255, 255, 0.5);
-  --bg-card-hover: rgba(255, 255, 255, 0.8);
-  --bg-modal: rgba(255, 255, 255, 0.9);
-  --bg-input: rgba(255, 255, 255, 0.4);
-  --bg-tab: rgba(255, 255, 255, 0.4);
-  --bg-tab-hover: rgba(255, 255, 255, 0.84);
-  --bg-empty: rgba(255, 255, 255, 0.2);
-  --text-primary: #2d3748;
-  --text-secondary: #4a5568;
-  --text-tertiary: #718096;
-  --text-heading: #1a202c;
-  --border-color: rgba(203, 213, 224, 0.5);
-  --border-card: rgba(255, 255, 255, 0.4);
-  --shadow-card: 0 4px 15px -5px rgba(0, 0, 0, 0.05);
-  --shadow-card-hover: 0 10px 40px -8px rgba(0, 0, 0, 0.08);
-  --blob-blue: rgba(100, 160, 255, 0.15);
-  --blob-purple: rgba(140, 120, 255, 0.15);
-  --blob-cyan: rgba(120, 220, 255, 0.15);
-  --icon-bg-from: #f9fafb;
-  --icon-bg-to: #f3f4f6;
+  --bg-primary: #F4F5F0;
+  --bg-card: #FCFCF9;
+  --bg-card-hover: #ffffff;
+  --bg-modal: #FCFCF9;
+  --bg-input: #ffffff;
+  --bg-tab: #FCFCF9;
+  --bg-tab-hover: #ffffff;
+  --bg-empty: rgba(252, 252, 249, 0.6);
+  --text-primary: #2C3631;
+  --text-secondary: #6B7770;
+  --text-tertiary: #929E97;
+  --text-heading: #2C3631;
+  --border-color: #E3E6DF;
+  --border-card: #E3E6DF;
+  --shadow-card: 0 2px 8px rgba(44, 54, 49, 0.04);
+  --shadow-card-hover: 0 8px 24px rgba(44, 54, 49, 0.08);
+  --color-accent: #82A090;
+  --blob-blue: rgba(130, 160, 144, 0.15);
+  --blob-purple: rgba(130, 160, 144, 0.1);
+  --blob-cyan: rgba(130, 160, 144, 0.05);
+  --icon-bg-from: #F4F5F0;
+  --icon-bg-to: #FCFCF9;
   color-scheme: light;
 }
 
@@ -44,6 +45,7 @@ html[data-theme="dark"] {
   --border-card: rgba(51, 65, 85, 0.5);
   --shadow-card: 0 2px 10px -3px rgba(0, 0, 0, 0.3);
   --shadow-card-hover: 0 8px 30px -5px rgba(59, 130, 246, 0.2);
+  --color-accent: #3b82f6;
   --blob-blue: rgba(59, 130, 246, 0.1);
   --blob-purple: rgba(139, 92, 246, 0.1);
   --blob-cyan: rgba(6, 182, 212, 0.1);
@@ -134,6 +136,7 @@ html[data-theme="dark"] {
 @theme {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --color-accent: var(--color-accent);
 }
 
 body {

@@ -10,6 +10,7 @@ interface AddCardModalProps {
   onUpdate: (item: NavItem) => void;
   groups: NavGroup[];
   initialData?: NavItem | null;
+  activeGroupId?: string;
 }
 
 export default function AddCardModal({
@@ -19,6 +20,7 @@ export default function AddCardModal({
   onUpdate,
   groups,
   initialData,
+  activeGroupId,
 }: AddCardModalProps) {
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
@@ -39,13 +41,13 @@ export default function AddCardModal({
         setTitle("");
         setUrl("");
         setLogo("");
-        setGroup(groups[0]?.id || "");
+        setGroup(activeGroupId || groups[0]?.id || "");
       }
       setIsLoading(false);
       setIsFetchingMeta(false);
       setFetchedMeta(null);
     }
-  }, [isOpen, initialData, groups]);
+  }, [isOpen, initialData, groups, activeGroupId]);
 
   const handleManualFetch = async () => {
     const finalUrl = url.trim();
@@ -133,8 +135,8 @@ export default function AddCardModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="rounded-2xl shadow-xl w-full max-w-md overflow-hidden max-h-[95vh] flex flex-col" style={{ background: 'var(--bg-modal)' }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm p-4">
+      <div className="rounded-2xl shadow-[var(--shadow-card-hover)] w-full max-w-md overflow-hidden max-h-[95vh] flex flex-col border" style={{ background: 'var(--bg-modal)', borderColor: 'var(--border-color)' }}>
         <div className="px-6 py-4 border-b flex justify-between items-center shrink-0" style={{ borderColor: 'var(--border-color)' }}>
           <h2 className="text-xl font-semibold" style={{ color: 'var(--text-heading)' }}>
             {initialData ? "修改链接" : "手动添加链接"}
@@ -290,7 +292,7 @@ export default function AddCardModal({
             type="submit"
             form="card-form"
             disabled={isLoading}
-            className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 disabled:opacity-70 min-w-[80px]"
+            className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-[var(--shadow-card)] transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 disabled:opacity-70 min-w-[80px]"
           >
             {isLoading ? (
               <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">

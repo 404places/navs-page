@@ -1,4 +1,4 @@
-import { NavItem, NavGroup } from "@/data/types";
+import type { NavGroup, NavItem, NavSortMode } from "@/data/types";
 
 const STORAGE_PREFIX = "nav_clicks_";
 
@@ -59,24 +59,53 @@ export function getClickCounts(): Record<string, number> {
 }
 
 /**
- * Sort navigation items based on click counts (desc), then defaultOrder (asc)
+ * 自动模式按点击次数排序；手动模式严格按用户保存的顺序排序。
  */
-export function sortNavItems(items: NavItem[], clickCounts: Record<string, number>): NavItem[] {
+export function sortNavItems(
+  items: NavItem[],
+  clickCounts: Record<string, number>,
+  sortMode: NavSortMode = "frequency",
+): NavItem[] {
   return [...items].sort((a, b) => {
+    const orderA = a.defaultOrder ?? 999;
+    const orderB = b.defaultOrder ?? 999;
+
+    if (sortMode === "manual") {
+      return orderA - orderB;
+    }
+
     const clicksA = clickCounts[a.id] || 0;
     const clicksB = clickCounts[b.id] || 0;
 
-    // 1. Sort by clicks descending
+    // 自动模式优先展示点击次数更多的卡片。
     if (clicksA !== clicksB) {
       return clicksB - clicksA;
     }
 
-    // 2. Fallback to defaultOrder ascending
-    const orderA = a.defaultOrder ?? 999;
-    const orderB = b.defaultOrder ?? 999;
-    
+    // 点击次数相同时回退到默认顺序。
     return orderA - orderB;
   });
+}
+
+export function reorderNavItems(
+  items: NavItem[],
+  activeId: string,
+  overId: string | null,
+): NavItem[] | null {
+  if (!overId || activeId === overId) return null;
+
+  const oldIndex = items.findIndex(item => item.id === activeId);
+  const newIndex = items.findIndex(item => item.id === overId);
+  if (oldIndex < 0 || newIndex < 0) return null;
+
+  const reorderedItems = [...items];
+  const [activeItem] = reorderedItems.splice(oldIndex, 1);
+  reorderedItems.splice(newIndex, 0, activeItem);
+
+  return reorderedItems.map((item, index) => ({
+    ...item,
+    defaultOrder: index,
+  }));
 }
 
 // =========== Custom Items ===========
@@ -119,7 +148,7 @@ export function addCustomItem(item: NavItem): void {
 export function updateCustomItem(updatedItem: NavItem): void {
   if (typeof window === "undefined") return;
   try {
-    let items = getCustomItems();
+    const items = getCustomItems();
     const index = items.findIndex((i) => i.id === updatedItem.id);
     if (index > -1) {
       items[index] = updatedItem;
@@ -192,7 +221,7 @@ export async function syncToRemote(items: NavItem[], token?: string, groups?: Na
       headers["Authorization"] = `Bearer ${token}`;
     }
     
-    const payload: any = { items };
+    const payload: { items: NavItem[]; groups?: NavGroup[] } = { items };
     if (groups) {
       payload.groups = groups;
     }

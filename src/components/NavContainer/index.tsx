@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavGroup, NavItem } from "@/data/types";
 import {
   getClickCounts,
   recordClick,
+  reorderNavItems,
   sortNavItems,
   getCustomItems,
   addCustomItem,
@@ -13,9 +14,7 @@ import {
   saveCustomGroups,
   syncToRemote,
   fetchRemoteData,
-  deleteCustomItem
 } from "@/lib/storage";
-import NavCard from "@/components/NavCard";
 import GroupSection from "@/components/GroupSection";
 import AddCardModal from "@/components/AddCardModal";
 import GroupModal from "@/components/GroupModal";
@@ -177,32 +176,7 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
     };
   }, []);
 
-  // Set up 1 minute debounced auto-sync when changes occur
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (hasPendingChanges && isAdmin) {
-      timer = setTimeout(() => {
-        handleManualSync();
-      }, 60000); // 60 seconds
-    }
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
-  }, [hasPendingChanges, customItems, customGroups, isAdmin, jwtToken]);
-
-  const toggleTheme = () => {
-    const next = theme === "light" ? "dark" : "light";
-    setPrevTheme(theme);
-    setTheme(next);
-    document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("nav_theme", next);
-
-    // Clear prev theme after sequence finishes (fall 0.3s + delay 0.25s + pop 0.4s)
-    setTimeout(() => setPrevTheme(null), 800);
-  };
-
-  // ——— Manual Sync ———
-  const handleManualSync = async () => {
+  const handleManualSync = useCallback(async () => {
     setIsSyncing(true);
     setSyncMessage("");
     const ok = await syncToRemote(customItems, jwtToken, customGroups);
@@ -215,6 +189,30 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
       setSyncMessage("✗ 同步失败");
       setTimeout(() => setSyncMessage(""), 5000);
     }
+  }, [customGroups, customItems, jwtToken]);
+
+  // Set up 1 minute debounced auto-sync when changes occur
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (hasPendingChanges && isAdmin) {
+      timer = setTimeout(() => {
+        handleManualSync();
+      }, 60000); // 60 seconds
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [handleManualSync, hasPendingChanges, isAdmin]);
+
+  const toggleTheme = () => {
+    const next = theme === "light" ? "dark" : "light";
+    setPrevTheme(theme);
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("nav_theme", next);
+
+    // Clear prev theme after sequence finishes (fall 0.3s + delay 0.25s + pop 0.4s)
+    setTimeout(() => setPrevTheme(null), 800);
   };
 
   // ——— Card CRUD (local only, no auto sync) ———
@@ -269,12 +267,14 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
   const openEditGroupModal = (group: NavGroup) => { setEditingGroup(group); setIsGroupModalOpen(true); };
 
   const handleSaveGroup = (group: NavGroup) => {
+    const existingGroup = mergedGroups.find(current => current.id === group.id);
+    const groupToSave: NavGroup = { ...existingGroup, ...group };
     const next = [...customGroups];
     const idx = next.findIndex(g => g.id === group.id);
-    if (idx > -1) next[idx] = group; else next.push(group);
+    if (idx > -1) next[idx] = groupToSave; else next.push(groupToSave);
     setCustomGroups(next);
     saveCustomGroups(next);
-    setActiveTab(group.id);
+    setActiveTab(groupToSave.id);
     setHasPendingChanges(true);
   };
 
@@ -343,30 +343,44 @@ export default function NavContainer({ groups: defaultGroups, items }: NavContai
   const currentTabGroup = mergedGroups.find(g => g.id === activeTab);
   const currentTabItems = currentTabGroup ? allItems.filter(item => item.group === activeTab) : [];
   const sortedCurrentTabItems = isMounted
-    ? sortNavItems(currentTabItems, clickCounts)
+    ? sortNavItems(currentTabItems, clickCounts, currentTabGroup?.sortMode)
     : [...currentTabItems].sort((a, b) => (a.defaultOrder ?? 999) - (b.defaultOrder ?? 999));
 
   const handleDragEndCards = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (active.id !== over?.id) {
-      const oldIndex = sortedCurrentTabItems.findIndex((i) => i.id === active.id);
-      const newIndex = sortedCurrentTabItems.findIndex((i) => i.id === over?.id);
-      const newArray = arrayMove(sortedCurrentTabItems, oldIndex, newIndex);
-      
-      const newCustomItems = [...customItems];
-      newArray.forEach((item, idx) => {
-        const itemToUpdate = { ...item, defaultOrder: idx };
-        const existingIdx = newCustomItems.findIndex(i => i.id === item.id);
-        if (existingIdx > -1) {
-          newCustomItems[existingIdx] = itemToUpdate;
-        } else {
-          newCustomItems.push(itemToUpdate);
-        }
-      });
-      setCustomItems(newCustomItems);
-      localStorage.setItem("nav_custom_items", JSON.stringify(newCustomItems));
-      setHasPendingChanges(true);
+    if (!currentTabGroup) return;
+
+    const newArray = reorderNavItems(
+      sortedCurrentTabItems,
+      String(active.id),
+      over ? String(over.id) : null,
+    );
+    if (!newArray) return;
+
+    const newCustomItems = [...customItems];
+    newArray.forEach((item) => {
+      const existingIdx = newCustomItems.findIndex(i => i.id === item.id);
+      if (existingIdx > -1) {
+        newCustomItems[existingIdx] = item;
+      } else {
+        newCustomItems.push(item);
+      }
+    });
+
+    const manualGroup: NavGroup = { ...currentTabGroup, sortMode: "manual" };
+    const newCustomGroups = [...customGroups];
+    const groupIndex = newCustomGroups.findIndex(group => group.id === manualGroup.id);
+    if (groupIndex > -1) {
+      newCustomGroups[groupIndex] = manualGroup;
+    } else {
+      newCustomGroups.push(manualGroup);
     }
+
+    setCustomItems(newCustomItems);
+    localStorage.setItem("nav_custom_items", JSON.stringify(newCustomItems));
+    setCustomGroups(newCustomGroups);
+    saveCustomGroups(newCustomGroups);
+    setHasPendingChanges(true);
   };
 
   return (

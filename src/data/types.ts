@@ -13,10 +13,13 @@ export interface NavItem {
   isDeleted?: boolean;
 }
 
+export type NavSortMode = "frequency" | "manual";
+
 export interface NavGroup {
   id: string;
   title: string;
   description?: string;
   defaultOrder?: number;
+  sortMode?: NavSortMode;
   isDeleted?: boolean;
 }

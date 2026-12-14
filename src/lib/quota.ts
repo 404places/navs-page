@@ -26,12 +26,44 @@ export interface QuotaAccountProfile {
   activeModel?: string | null;
 }
 
+export interface TokenUsageBucket {
+  steps: number;
+  input: number;
+  cacheRead: number;
+  output: number;
+  total: number;
+  estUsd: number;
+}
+
+export interface TokenUsageModelRow extends TokenUsageBucket {
+  model: string;
+}
+
+export interface TokenUsageSession {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd?: number;
+  estimated?: boolean;
+}
+
+export interface TokenUsageSummary {
+  computedAt: string;
+  conversationsCount: number;
+  session?: TokenUsageSession;
+  window5h?: TokenUsageBucket;
+  today?: TokenUsageBucket;
+  last7d?: TokenUsageBucket;
+  allTime?: TokenUsageBucket;
+  byModel7d?: TokenUsageModelRow[];
+}
+
 export interface QuotaSnapshot {
   version: 1;
   updatedAt: string;
   source: string;
   account: QuotaAccountProfile;
   groups: QuotaGroupSnapshot[];
+  tokenUsage?: TokenUsageSummary;
 }
 
 export interface QuotaHistoryGroupValue {
@@ -239,6 +271,101 @@ function parseWindowMetric(raw: unknown, nowMs: number, bucketId?: string): Quot
   };
 }
 
+function parseNonNegInt(value: unknown, fallback?: number): number | null {
+  if (value === undefined) return fallback ?? null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
+
+function parseTokenBucket(raw: unknown): TokenUsageBucket | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const steps = parseNonNegInt(obj.steps, 0);
+  const input = parseNonNegInt(obj.input, 0);
+  const cacheRead = parseNonNegInt(obj.cacheRead, 0);
+  const output = parseNonNegInt(obj.output, 0);
+  if (steps === null || input === null || cacheRead === null || output === null) {
+    return null;
+  }
+  const total = parseNonNegInt(obj.total, input + cacheRead + output);
+  if (total === null) return null;
+
+  let estUsd = 0;
+  if (obj.estUsd !== undefined) {
+    if (typeof obj.estUsd !== "number" || !Number.isFinite(obj.estUsd) || obj.estUsd < 0) {
+      return null;
+    }
+    estUsd = Math.round(obj.estUsd * 10000) / 10000;
+  }
+
+  return { steps, input, cacheRead, output, total, estUsd };
+}
+
+function parseTokenUsage(raw: unknown, nowMs: number): TokenUsageSummary | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+
+  const computedAt = parseIsoOrNull(obj.computedAt) ?? new Date(nowMs).toISOString();
+  const conversationsCount = parseNonNegInt(obj.conversationsCount, 0) ?? 0;
+
+  const window5h = parseTokenBucket(obj.window5h) ?? undefined;
+  const today = parseTokenBucket(obj.today) ?? undefined;
+  const last7d = parseTokenBucket(obj.last7d) ?? undefined;
+  const allTime = parseTokenBucket(obj.allTime) ?? undefined;
+
+  let session: TokenUsageSession | undefined;
+  if (obj.session && typeof obj.session === "object" && !Array.isArray(obj.session)) {
+    const s = obj.session as Record<string, unknown>;
+    const inputTokens = parseNonNegInt(s.inputTokens, 0);
+    const outputTokens = parseNonNegInt(s.outputTokens, 0);
+    if (inputTokens !== null && outputTokens !== null) {
+      let costUsd: number | undefined;
+      if (typeof s.costUsd === "number" && Number.isFinite(s.costUsd) && s.costUsd >= 0) {
+        costUsd = Math.round(s.costUsd * 10000) / 10000;
+      }
+      session = {
+        inputTokens,
+        outputTokens,
+        ...(costUsd !== undefined ? { costUsd } : {}),
+        ...(typeof s.estimated === "boolean" ? { estimated: s.estimated } : {}),
+      };
+    }
+  }
+
+  let byModel7d: TokenUsageModelRow[] | undefined;
+  if (Array.isArray(obj.byModel7d)) {
+    const parsedRows = obj.byModel7d
+      .slice(0, 10)
+      .map((entry): TokenUsageModelRow | null => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+        const rowObj = entry as Record<string, unknown>;
+        const model = sanitizeText(rowObj.model, 48);
+        const bucket = parseTokenBucket(rowObj);
+        if (!model || !bucket) return null;
+        return { model, ...bucket };
+      })
+      .filter((row): row is TokenUsageModelRow => row !== null);
+    if (parsedRows.length > 0) {
+      byModel7d = parsedRows;
+    }
+  }
+
+  if (!window5h && !today && !last7d && !allTime && !session && !byModel7d) {
+    return undefined;
+  }
+
+  return {
+    computedAt,
+    conversationsCount,
+    ...(session ? { session } : {}),
+    ...(window5h ? { window5h } : {}),
+    ...(today ? { today } : {}),
+    ...(last7d ? { last7d } : {}),
+    ...(allTime ? { allTime } : {}),
+    ...(byModel7d ? { byModel7d } : {}),
+  };
+}
+
 /**
  * Normalize and strictly validate an incoming push payload into a sanitized QuotaSnapshot.
  * Supports:
@@ -392,6 +519,8 @@ export function normalizeQuotaPayload(
     };
   }
 
+  const tokenUsage = parseTokenUsage(body.tokenUsage, nowMs);
+
   return {
     ok: true,
     snapshot: {
@@ -408,6 +537,7 @@ export function normalizeQuotaPayload(
         ...(activeModel ? { activeModel } : {}),
       },
       groups,
+      ...(tokenUsage ? { tokenUsage } : {}),
     },
   };
 }

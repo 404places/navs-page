@@ -26,7 +26,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUSH_SCRIPT_PATH = path.join(__dirname, "push-quota.mjs");
@@ -94,7 +94,7 @@ function readState() {
   }
 }
 
-function stableFingerprint(quota, planTier, accountId, maskedEmail) {
+function stableFingerprint(quota, planTier, accountId, maskedEmail, tokenBucket) {
   const keys = Object.keys(quota).sort();
   const normalized = {};
   for (const key of keys) {
@@ -114,10 +114,62 @@ function stableFingerprint(quota, planTier, accountId, maskedEmail) {
         accountId,
         maskedEmail: maskedEmail || null,
         planTier: planTier || null,
+        tokenBucket: typeof tokenBucket === "number" ? tokenBucket : 0,
         quota: normalized,
       }),
     )
     .digest("hex");
+}
+
+function buildSessionUsage(payload) {
+  const cw = payload?.context_window;
+  const inTok =
+    typeof cw?.total_input_tokens === "number" && Number.isFinite(cw.total_input_tokens)
+      ? Math.max(0, Math.floor(cw.total_input_tokens))
+      : 0;
+  const outTok =
+    typeof cw?.total_output_tokens === "number" && Number.isFinite(cw.total_output_tokens)
+      ? Math.max(0, Math.floor(cw.total_output_tokens))
+      : 0;
+  const costRaw = payload?.cost?.total_usd;
+  const costUsd =
+    typeof costRaw === "number" && Number.isFinite(costRaw) && costRaw >= 0
+      ? Math.round(costRaw * 10000) / 10000
+      : null;
+
+  if (inTok === 0 && outTok === 0 && costUsd === null) return undefined;
+  return {
+    inputTokens: inTok,
+    outputTokens: outTok,
+    ...(costUsd !== null ? { costUsd } : {}),
+    ...(typeof payload?.cost?.estimated === "boolean" ? { estimated: payload.cost.estimated } : {}),
+  };
+}
+
+async function collectCompactTokenUsage(payload) {
+  const modulePath =
+    process.env.AGY_TOKEN_STATS_MODULE ||
+    path.join(os.homedir(), ".gemini", "antigravity-cli", "token-stats.mjs");
+  try {
+    if (!fs.existsSync(modulePath)) return undefined;
+    const mod = await import(pathToFileURL(modulePath).href);
+    if (typeof mod?.collectTokenStats !== "function") return undefined;
+    const stats = mod.collectTokenStats();
+    if (!stats || !stats.windows) return undefined;
+    const session = buildSessionUsage(payload);
+    return {
+      computedAt: stats.computedAt,
+      conversationsCount: stats.conversationsCount,
+      ...(session ? { session } : {}),
+      window5h: stats.windows.window5h,
+      today: stats.windows.today,
+      last7d: stats.windows.last7d,
+      allTime: stats.windows.allTime,
+      byModel7d: Array.isArray(stats.byModel7d) ? stats.byModel7d.slice(0, 8) : [],
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 async function main() {
@@ -147,7 +199,9 @@ async function main() {
       ? (payload.model.display_name || payload.model.id || undefined)
       : undefined;
 
-  const fingerprint = stableFingerprint(payload.quota, planTier, accountId, maskedEmail);
+  const tokenUsage = await collectCompactTokenUsage(payload);
+  const tokenBucket = Math.floor((tokenUsage?.allTime?.total || 0) / 100000);
+  const fingerprint = stableFingerprint(payload.quota, planTier, accountId, maskedEmail, tokenBucket);
   const state = readState();
   const now = Date.now();
 
@@ -167,6 +221,7 @@ async function main() {
     ...(cliVersion ? { cliVersion } : {}),
     ...(typeof activeModel === "string" ? { activeModel: activeModel.slice(0, 48) } : {}),
     quota: payload.quota,
+    ...(tokenUsage ? { tokenUsage } : {}),
   };
 
   fs.writeFileSync(PENDING_FILE, JSON.stringify(cleanPayload), { mode: 0o600 });

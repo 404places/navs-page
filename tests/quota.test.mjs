@@ -206,3 +206,51 @@ test("倒计时、满额未计时与离线预计已重置状态判断", () => {
   assert.equal(likelyReset.status, "likely_reset");
   assert.equal(likelyReset.label, "预计已重置");
 });
+
+test("tokenUsage 字段白名单校验：合法解析、过滤非法负数、清理控制字符与截断模型数组", () => {
+  const res = normalizeQuotaPayload(
+    {
+      quota: { "gemini-5h": { remaining_fraction: 0.9 } },
+      tokenUsage: {
+        computedAt: "2026-11-27T09:50:00.000Z",
+        conversationsCount: 12,
+        session: {
+          inputTokens: 12000,
+          outputTokens: 800,
+          costUsd: 0.123456,
+          estimated: true,
+        },
+        window5h: { steps: 5, input: 1000, cacheRead: 2000, output: 300, total: 3300, estUsd: 0.05 },
+        today: { steps: 5, input: -10, cacheRead: 100, output: 20, total: 110, estUsd: 0.01 },
+        last7d: { steps: 20, input: 5000, cacheRead: 8000, output: 1000, total: 14000, estUsd: 0.25 },
+        allTime: { steps: 50, input: 10000, cacheRead: 20000, output: 2000, total: 32000, estUsd: 0.5 },
+        byModel7d: Array.from({ length: 14 }, (_, idx) => ({
+          model: idx === 0 ? "gemini-4-neon\x00\x1f" : `model-${idx}`,
+          steps: 1,
+          input: 100,
+          cacheRead: 200,
+          output: 50,
+          total: 350,
+          estUsd: 0.01,
+        })),
+      },
+    },
+    BASE_NOW,
+  );
+  assert.equal(res.ok, true);
+  assert.ok(res.snapshot.tokenUsage);
+  assert.equal(res.snapshot.tokenUsage.conversationsCount, 12);
+  assert.equal(res.snapshot.tokenUsage.session.costUsd, 0.1235);
+  assert.equal(res.snapshot.tokenUsage.window5h.total, 3300);
+  // Negative input must cause that invalid bucket to be rejected
+  assert.equal(res.snapshot.tokenUsage.today, undefined);
+  assert.equal(res.snapshot.tokenUsage.byModel7d.length, 10);
+  assert.equal(res.snapshot.tokenUsage.byModel7d[0].model, "gemini-4-neon");
+
+  const withoutToken = normalizeQuotaPayload(
+    { quota: { "gemini-5h": { remaining_fraction: 0.9 } } },
+    BASE_NOW,
+  );
+  assert.equal(withoutToken.ok, true);
+  assert.equal(withoutToken.snapshot.tokenUsage, undefined);
+});

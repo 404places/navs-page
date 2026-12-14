@@ -94,6 +94,101 @@ function validateEndpoint(endpoint) {
   return parsed.toString();
 }
 
+function sanitizeTokenBucket(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const nonNegInt = (v) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+  const estUsd =
+    typeof raw.estUsd === "number" && Number.isFinite(raw.estUsd) && raw.estUsd >= 0
+      ? Math.round(raw.estUsd * 10000) / 10000
+      : 0;
+  const input = nonNegInt(raw.input);
+  const cacheRead = nonNegInt(raw.cacheRead);
+  const output = nonNegInt(raw.output);
+  const total =
+    typeof raw.total === "number" && Number.isFinite(raw.total) && raw.total >= 0
+      ? Math.floor(raw.total)
+      : input + cacheRead + output;
+  return {
+    steps: nonNegInt(raw.steps),
+    input,
+    cacheRead,
+    output,
+    total,
+    estUsd,
+  };
+}
+
+function sanitizeTokenUsageForUpload(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const computedAt =
+    typeof raw.computedAt === "string" && Number.isFinite(Date.parse(raw.computedAt))
+      ? raw.computedAt
+      : new Date().toISOString();
+  const conversationsCount =
+    typeof raw.conversationsCount === "number" &&
+    Number.isFinite(raw.conversationsCount) &&
+    raw.conversationsCount >= 0
+      ? Math.floor(raw.conversationsCount)
+      : 0;
+
+  const window5h = sanitizeTokenBucket(raw.window5h);
+  const today = sanitizeTokenBucket(raw.today);
+  const last7d = sanitizeTokenBucket(raw.last7d);
+  const allTime = sanitizeTokenBucket(raw.allTime);
+  if (!window5h && !today && !last7d && !allTime) return undefined;
+
+  let session;
+  if (raw.session && typeof raw.session === "object" && !Array.isArray(raw.session)) {
+    const s = raw.session;
+    const inputTokens =
+      typeof s.inputTokens === "number" && Number.isFinite(s.inputTokens) && s.inputTokens >= 0
+        ? Math.floor(s.inputTokens)
+        : 0;
+    const outputTokens =
+      typeof s.outputTokens === "number" && Number.isFinite(s.outputTokens) && s.outputTokens >= 0
+        ? Math.floor(s.outputTokens)
+        : 0;
+    const costUsd =
+      typeof s.costUsd === "number" && Number.isFinite(s.costUsd) && s.costUsd >= 0
+        ? Math.round(s.costUsd * 10000) / 10000
+        : undefined;
+    session = {
+      inputTokens,
+      outputTokens,
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(typeof s.estimated === "boolean" ? { estimated: s.estimated } : {}),
+    };
+  }
+
+  const byModel7d = Array.isArray(raw.byModel7d)
+    ? raw.byModel7d
+        .slice(0, 10)
+        .map((row) => {
+          if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+          const model =
+            typeof row.model === "string"
+              ? row.model.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 48)
+              : "";
+          const bucket = sanitizeTokenBucket(row);
+          if (!model || !bucket) return null;
+          return { model, ...bucket };
+        })
+        .filter(Boolean)
+    : [];
+
+  return {
+    computedAt,
+    conversationsCount,
+    ...(session ? { session } : {}),
+    ...(window5h ? { window5h } : {}),
+    ...(today ? { today } : {}),
+    ...(last7d ? { last7d } : {}),
+    ...(allTime ? { allTime } : {}),
+    ...(byModel7d.length > 0 ? { byModel7d } : {}),
+  };
+}
+
 /**
  * Strip all PII / unrelated CLI metadata before sending over the network.
  */
@@ -155,6 +250,10 @@ function sanitizePayloadForUpload(raw, cfg) {
   }
   if (Array.isArray(raw.groups)) {
     out.groups = raw.groups;
+  }
+  const tokenUsage = sanitizeTokenUsageForUpload(raw.tokenUsage);
+  if (tokenUsage) {
+    out.tokenUsage = tokenUsage;
   }
 
   return out;

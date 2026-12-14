@@ -19,6 +19,21 @@ import QuotaTrendChart from "./QuotaTrendChart";
 
 const DISPLAY_MODE_KEY = "ag_quota_display_mode";
 
+function formatTokenCount(n: number | undefined): string {
+  const num = typeof n === "number" && Number.isFinite(n) ? Math.max(0, n) : 0;
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 10_000) return `${(num / 1_000).toFixed(1)}k`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}k`;
+  return String(Math.round(num));
+}
+
+function formatUsd(n: number | undefined): string {
+  const val = typeof n === "number" && Number.isFinite(n) ? Math.max(0, n) : 0;
+  if (val > 0 && val < 0.01) return "~<$0.01";
+  return `~$${val.toFixed(2)}`;
+}
+
 export default function QuotaDashboard() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [displayMode, setDisplayMode] = useState<QuotaDisplayMode>("donut");
@@ -755,6 +770,122 @@ export default function QuotaDashboard() {
                       />
                     ))}
                   </section>
+
+                  {/* Token Usage & API-Equivalent Cost Estimation */}
+                  {activeLatest.tokenUsage && (
+                    <section
+                      className="rounded-2xl p-5 flex flex-col gap-4"
+                      style={{
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--border-card)",
+                        boxShadow: "var(--shadow-card)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <h2 className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+                            Token 消耗与估算成本
+                          </h2>
+                          <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+                            已扫描 {activeLatest.tokenUsage.conversationsCount} 个本地会话
+                          </span>
+                        </div>
+                        {activeLatest.tokenUsage.session && (
+                          <span className="text-xs font-mono tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                            当前会话:{" "}
+                            {formatTokenCount(
+                              activeLatest.tokenUsage.session.inputTokens +
+                                activeLatest.tokenUsage.session.outputTokens,
+                            )}
+                            {typeof activeLatest.tokenUsage.session.costUsd === "number"
+                              ? ` (${formatUsd(activeLatest.tokenUsage.session.costUsd)})`
+                              : ""}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        {[
+                          { label: "近 5 小时", bucket: activeLatest.tokenUsage.window5h },
+                          { label: "今日", bucket: activeLatest.tokenUsage.today },
+                          { label: "近 7 天", bucket: activeLatest.tokenUsage.last7d },
+                          { label: "累计", bucket: activeLatest.tokenUsage.allTime },
+                        ].map(({ label, bucket }) => (
+                          <div
+                            key={label}
+                            className="rounded-xl p-3.5 flex flex-col gap-1.5"
+                            style={{
+                              background: "var(--quota-surface-subtle)",
+                              border: "1px solid var(--border-color)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+                                {label}
+                              </span>
+                              <span
+                                className="text-xs font-semibold font-mono tabular-nums"
+                                style={{ color: "var(--text-heading)" }}
+                              >
+                                {formatUsd(bucket?.estUsd)}
+                              </span>
+                            </div>
+                            <div
+                              className="text-base font-bold font-mono tabular-nums"
+                              style={{ color: "var(--text-heading)" }}
+                            >
+                              {formatTokenCount(bucket?.total)}
+                            </div>
+                            <div
+                              className="text-[11px] font-mono tabular-nums leading-tight"
+                              style={{ color: "var(--text-tertiary)" }}
+                            >
+                              新 {formatTokenCount(bucket?.input)} / 缓 {formatTokenCount(bucket?.cacheRead)} / 出{" "}
+                              {formatTokenCount(bucket?.output)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {activeLatest.tokenUsage.byModel7d && activeLatest.tokenUsage.byModel7d.length > 0 && (
+                        <div className="flex flex-col gap-2">
+                          <div className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                            近 7 天按模型分布
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                            {activeLatest.tokenUsage.byModel7d.map((row) => (
+                              <div
+                                key={row.model}
+                                className="rounded-xl px-3.5 py-2 flex items-center justify-between gap-3 text-xs"
+                                style={{
+                                  background: "var(--quota-surface-subtle)",
+                                  border: "1px solid var(--border-color)",
+                                }}
+                              >
+                                <span
+                                  className="font-mono truncate"
+                                  style={{ color: "var(--text-heading)" }}
+                                  title={row.model}
+                                >
+                                  {row.model}
+                                </span>
+                                <span
+                                  className="font-mono tabular-nums shrink-0"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {formatTokenCount(row.total)} · {formatUsd(row.estUsd)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-tertiary)" }}>
+                        估算成本按 API 公开参考单价折算，仅用于衡量订阅性价比，不代表额外扣费。
+                      </p>
+                    </section>
+                  )}
 
                   {/* 7-Day Telemetry Chart */}
                   <QuotaTrendChart

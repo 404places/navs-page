@@ -254,13 +254,15 @@ export async function checkRateLimit(
   identifier: string,
   maxRequests: number,
   windowSeconds: number,
+  options?: { persistToKv?: boolean },
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
   const now = Date.now();
   const windowSlot = Math.floor(now / (windowSeconds * 1000));
   const key = `${RATE_LIMIT_PREFIX}${bucket}:${identifier}:${windowSlot}`;
   const retryAfterSeconds = Math.max(1, windowSeconds - Math.floor((now / 1000) % windowSeconds));
 
-  const kv = getKV();
+  const persistToKv = options?.persistToKv ?? true;
+  const kv = persistToKv ? getKV() : null;
   if (kv) {
     try {
       const currentRaw = await kv.get(key);

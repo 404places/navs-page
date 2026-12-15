@@ -120,7 +120,7 @@ async function readAllAccounts(nowMs: number): Promise<QuotaAccountRecord[]> {
 
 export async function GET(request: NextRequest) {
   const clientId = getClientIdentifier(request);
-  const rate = await checkRateLimit("quota_read", clientId, 120, 15 * 60);
+  const rate = await checkRateLimit("quota_read", clientId, 120, 15 * 60, { persistToKv: false });
   if (!rate.allowed) {
     const res = NextResponse.json({ error: "请求过于频繁，请稍后再试" }, { status: 429 });
     res.headers.set("Retry-After", String(rate.retryAfterSeconds));
@@ -156,7 +156,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const clientId = getClientIdentifier(request);
-  const rate = await checkRateLimit("quota_push", clientId, 90, 15 * 60);
+  const rate = await checkRateLimit("quota_push", clientId, 90, 15 * 60, { persistToKv: false });
   if (!rate.allowed) {
     const res = NextResponse.json({ error: "推送过于频繁，请稍后再试" }, { status: 429 });
     res.headers.set("Retry-After", String(rate.retryAfterSeconds));
@@ -277,8 +277,6 @@ export async function POST(request: NextRequest) {
 
     const writes: Promise<void>[] = [
       kv.put(kvAccountLatestKey(accountId), JSON.stringify(snapshot)),
-      // Keep legacy latest key mirrored for backward compatibility
-      kv.put(KV_LEGACY_LATEST_KEY, JSON.stringify(snapshot)),
     ];
 
     if (appended || nextHistory.length !== existingHistory.length) {

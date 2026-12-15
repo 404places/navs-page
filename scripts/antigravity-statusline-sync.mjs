@@ -16,7 +16,8 @@
  * - Masks email locally (e.g. "co***@gmail.com") and hashes it into a non-PII
  *   accountId so multiple accounts are cleanly separated without exposing PII.
  * - Strips cwd, transcript_path, conversation_title, and raw email immediately.
- * - Throttles pushes (only pushes when quota/account changes OR interval >= 5 min).
+ * - Throttles pushes with a hard minimum cooldown (default 10 min), 1% quota
+ *   granularity, and a 30 min heartbeat so Cloudflare KV writes stay minimal.
  * - Spawns sibling `push-quota.mjs` detached in background so CLI is never blocked.
  * - Always exits 0 so Antigravity CLI never disables the statusLine hook.
  */
@@ -33,13 +34,23 @@ const PUSH_SCRIPT_PATH = path.join(__dirname, "push-quota.mjs");
 const CACHE_DIR = path.join(os.homedir(), ".cache", "antigravity-quota-sync");
 const STATE_FILE = path.join(CACHE_DIR, "state.json");
 const PENDING_FILE = path.join(CACHE_DIR, "pending.json");
+const LOCK_FILE = path.join(CACHE_DIR, "sync.lock");
+const LOCK_STALE_MS = 15_000;
 
-const MIN_INTERVAL_MS = (() => {
-  const raw = Number.parseInt(process.env.QUOTA_SYNC_INTERVAL_SEC || "", 10);
-  if (Number.isFinite(raw) && raw >= 30 && raw <= 3600) {
+const MIN_COOLDOWN_MS = (() => {
+  const raw = Number.parseInt(process.env.QUOTA_SYNC_COOLDOWN_SEC || "", 10);
+  if (Number.isFinite(raw) && raw >= 60 && raw <= 3600) {
     return raw * 1000;
   }
-  return 5 * 60 * 1000; // default 5 minutes
+  return 10 * 60 * 1000; // hard minimum 10 minutes between pushes
+})();
+
+const HEARTBEAT_INTERVAL_MS = (() => {
+  const raw = Number.parseInt(process.env.QUOTA_SYNC_INTERVAL_SEC || "", 10);
+  if (Number.isFinite(raw) && raw >= 300 && raw <= 7200) {
+    return raw * 1000;
+  }
+  return 30 * 60 * 1000; // default 30 minutes heartbeat when unchanged
 })();
 
 function maskEmailLocally(raw) {
@@ -94,16 +105,49 @@ function readState() {
   }
 }
 
-function stableFingerprint(quota, planTier, accountId, maskedEmail, tokenBucket) {
+function acquireLock() {
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+    const fd = fs.openSync(LOCK_FILE, "wx", 0o600);
+    fs.closeSync(fd);
+    return true;
+  } catch (err) {
+    if (err && err.code === "EEXIST") {
+      try {
+        const stat = fs.statSync(LOCK_FILE);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          fs.unlinkSync(LOCK_FILE);
+          const fd = fs.openSync(LOCK_FILE, "wx", 0o600);
+          fs.closeSync(fd);
+          return true;
+        }
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}
+
+function releaseLock() {
+  try {
+    fs.unlinkSync(LOCK_FILE);
+  } catch {
+    // Ignore missing lock
+  }
+}
+
+function stableFingerprint(quota, planTier, accountId, maskedEmail) {
   const keys = Object.keys(quota).sort();
   const normalized = {};
   for (const key of keys) {
     const entry = quota[key];
     if (!entry || typeof entry !== "object") continue;
+    const resetMs = typeof entry.reset_time === "string" ? Date.parse(entry.reset_time) : NaN;
     normalized[key] = {
-      f: typeof entry.remaining_fraction === "number" ? Math.round(entry.remaining_fraction * 1000) : null,
+      f: typeof entry.remaining_fraction === "number" ? Math.round(entry.remaining_fraction * 100) : null,
       a: typeof entry.remaining_amount === "number" ? entry.remaining_amount : null,
-      r: typeof entry.reset_time === "string" ? entry.reset_time : null,
+      r: Number.isFinite(resetMs) ? Math.floor(resetMs / 600_000) : null,
       d: Boolean(entry.disabled),
     };
   }
@@ -114,7 +158,6 @@ function stableFingerprint(quota, planTier, accountId, maskedEmail, tokenBucket)
         accountId,
         maskedEmail: maskedEmail || null,
         planTier: planTier || null,
-        tokenBucket: typeof tokenBucket === "number" ? tokenBucket : 0,
         quota: normalized,
       }),
     )
@@ -190,58 +233,65 @@ async function main() {
   const quotaKeys = Object.keys(payload.quota);
   if (quotaKeys.length === 0) return;
 
-  const planTier = typeof payload.plan_tier === "string" ? payload.plan_tier : undefined;
-  const maskedEmail = maskEmailLocally(payload.email);
-  const accountId = deriveAccountId(payload.email);
-  const cliVersion = typeof payload.version === "string" ? payload.version.slice(0, 24) : undefined;
-  const activeModel =
-    payload.model && typeof payload.model === "object"
-      ? (payload.model.display_name || payload.model.id || undefined)
-      : undefined;
+  if (!acquireLock()) return;
 
-  const tokenUsage = await collectCompactTokenUsage(payload);
-  const tokenBucket = Math.floor((tokenUsage?.allTime?.total || 0) / 100000);
-  const fingerprint = stableFingerprint(payload.quota, planTier, accountId, maskedEmail, tokenBucket);
-  const state = readState();
-  const now = Date.now();
+  try {
+    const now = Date.now();
+    const state = readState();
+    if (now - state.lastPushedAt < MIN_COOLDOWN_MS) return;
 
-  const shouldPush =
-    fingerprint !== state.fingerprint || now - state.lastPushedAt >= MIN_INTERVAL_MS;
+    const planTier = typeof payload.plan_tier === "string" ? payload.plan_tier : undefined;
+    const maskedEmail = maskEmailLocally(payload.email);
+    const accountId = deriveAccountId(payload.email);
+    const cliVersion = typeof payload.version === "string" ? payload.version.slice(0, 24) : undefined;
+    const activeModel =
+      payload.model && typeof payload.model === "object"
+        ? (payload.model.display_name || payload.model.id || undefined)
+        : undefined;
 
-  if (!shouldPush) return;
+    const fingerprint = stableFingerprint(payload.quota, planTier, accountId, maskedEmail);
+    const shouldPush =
+      fingerprint !== state.fingerprint || now - state.lastPushedAt >= HEARTBEAT_INTERVAL_MS;
 
-  fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+    if (!shouldPush) return;
 
-  // Strip raw email, cwd, transcript_path, conversation_title locally
-  const cleanPayload = {
-    updatedAt: new Date(now).toISOString(),
-    accountId,
-    ...(maskedEmail ? { maskedEmail } : {}),
-    ...(planTier ? { plan_tier: planTier } : {}),
-    ...(cliVersion ? { cliVersion } : {}),
-    ...(typeof activeModel === "string" ? { activeModel: activeModel.slice(0, 48) } : {}),
-    quota: payload.quota,
-    ...(tokenUsage ? { tokenUsage } : {}),
-  };
+    const tokenUsage = await collectCompactTokenUsage(payload);
 
-  fs.writeFileSync(PENDING_FILE, JSON.stringify(cleanPayload), { mode: 0o600 });
-  fs.writeFileSync(
-    STATE_FILE,
-    JSON.stringify({ fingerprint, lastPushedAt: now }),
-    { mode: 0o600 },
-  );
+    fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
 
-  // Spawn detached uploader with hardcoded binary & sibling script path
-  const child = spawn(
-    process.execPath,
-    [PUSH_SCRIPT_PATH, "--file", PENDING_FILE, "--quiet"],
-    {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    },
-  );
-  child.unref();
+    // Strip raw email, cwd, transcript_path, conversation_title locally
+    const cleanPayload = {
+      updatedAt: new Date(now).toISOString(),
+      accountId,
+      ...(maskedEmail ? { maskedEmail } : {}),
+      ...(planTier ? { plan_tier: planTier } : {}),
+      ...(cliVersion ? { cliVersion } : {}),
+      ...(typeof activeModel === "string" ? { activeModel: activeModel.slice(0, 48) } : {}),
+      quota: payload.quota,
+      ...(tokenUsage ? { tokenUsage } : {}),
+    };
+
+    fs.writeFileSync(PENDING_FILE, JSON.stringify(cleanPayload), { mode: 0o600 });
+    fs.writeFileSync(
+      STATE_FILE,
+      JSON.stringify({ fingerprint, lastPushedAt: now }),
+      { mode: 0o600 },
+    );
+
+    // Spawn detached uploader with hardcoded binary & sibling script path
+    const child = spawn(
+      process.execPath,
+      [PUSH_SCRIPT_PATH, "--file", PENDING_FILE, "--quiet"],
+      {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      },
+    );
+    child.unref();
+  } finally {
+    releaseLock();
+  }
 }
 
 main()
